@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="便箋から手紙が届く、デジタル手紙の閲覧ページ">
+  <title>お手紙</title>
+  <style>
+    :root {
+      --bg: #f7f1e8;
+      --paper: #fffdf8;
+      --paper-line: #e5dece;
+      --envelope: #f0dfc2;
+      --envelope-dark: #dfc9a6;
+      --text: #3e352a;
+      --shadow: 0 14px 28px rgba(0, 0, 0, 0.15);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(circle at 25% 20%, #fff6e8, transparent 35%),
+        radial-gradient(circle at 75% 80%, #efe5d6, transparent 40%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
+      padding: 16px;
+    }
+    .scene { width: min(92vw, 980px); display: grid; gap: 16px; justify-items: center; }
+    .envelope-wrap {
+      position: relative; width: min(92vw, 700px); aspect-ratio: 16 / 10;
+      perspective: 1300px; cursor: pointer; user-select: none;
+      transition: opacity 420ms ease 120ms, visibility 0ms linear 540ms;
+    }
+    .envelope {
+      position: absolute; inset: 0; border-radius: 8px; overflow: hidden;
+      filter: drop-shadow(var(--shadow)); transform-style: preserve-3d;
+    }
+    .envelope-wrap.open { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 420ms ease, visibility 0ms linear 420ms; }
+    .back { position: absolute; inset: 0; background: linear-gradient(180deg, #f5e6cd 0%, var(--envelope) 60%, var(--envelope-dark) 100%); }
+    .flap {
+      position: absolute; left: 0; top: 0; width: 100%; height: 55%;
+      clip-path: polygon(0 0, 50% 86%, 100% 0);
+      background: linear-gradient(180deg, #efdcb7, #dcc19b);
+      transform-origin: 50% 0%; transform: rotateX(0deg); transition: transform 800ms ease; z-index: 4;
+    }
+    .envelope-wrap.open .flap { transform: rotateX(180deg); }
+    .front {
+      position: absolute; left: 0; bottom: 0; width: 100%; height: 72%;
+      background: linear-gradient(180deg, #f5e6cc, #e7ceac);
+      clip-path: polygon(0 0, 50% 72%, 100% 0, 100% 100%, 0 100%); z-index: 3;
+    }
+    .paper-stack {
+      position: absolute; left: 50%; bottom: 16%; width: min(82%, 530px);
+      transform: translateX(-50%); z-index: 2;
+      transition: transform 900ms cubic-bezier(.22,1,.36,1), opacity 480ms ease;
+      opacity: 0.85; pointer-events: none;
+    }
+    .envelope-wrap.open .paper-stack { transform: translateX(-50%) translateY(-78%); opacity: 1; }
+    .stack-shadow {
+      position: absolute; inset: auto 8px -10px 8px; height: 16px;
+      border-radius: 50%; background: rgba(0, 0, 0, 0.18); filter: blur(8px); z-index: -1;
+    }
+    .paper-view {
+      position: fixed; inset: 0; display: grid; place-items: start center;
+      padding: 20px 10px 16px; z-index: 20; opacity: 0; visibility: hidden;
+      pointer-events: none; transition: opacity 320ms ease, visibility 0ms linear 320ms;
+    }
+    .paper-view.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 320ms ease; }
+    .pages { position: relative; width: min(92vw, 550px); height: min(84vh, 780px); }
+    .page {
+      position: absolute; left: 50%; top: 0; width: min(100%, 530px); aspect-ratio: 1 / 1.4142;
+      background: repeating-linear-gradient(to bottom, var(--paper) 0px, var(--paper) 31px, var(--paper-line) 32px);
+      border: 1px solid #d8c8ab; border-radius: 4px; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.12);
+      padding: 42px 36px 30px; white-space: pre-wrap; line-height: 2; font-size: clamp(13px, 1.6vw, 16px);
+      transform-origin: left center; transition: transform 720ms cubic-bezier(.22,1,.36,1), opacity 620ms ease;
+    }
+    .page.turned { transform: translateX(-168%) rotate(-12deg) !important; opacity: 0.08; pointer-events: none; }
+    .page-meta { display: block; text-align: right; font-size: 12px; color: #7e6b4e; margin-bottom: 8px; }
+    .hint { font-size: 14px; color: #7c674b; text-align: center; line-height: 1.6; }
+    .message {
+      max-width: 520px; text-align: center; font-size: 15px; color: #7c674b; line-height: 1.7;
+    }
+    .message.error { color: #8b4a3a; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="scene">
+    <p class="message hidden" id="statusMessage"></p>
+
+    <div class="envelope-wrap hidden" id="envelopeWrap" aria-label="封筒を開く" role="button" tabindex="0">
+      <div class="envelope">
+        <div class="back"></div>
+        <div class="paper-stack" id="paperStack">
+          <div class="pages" id="pagesCompact"></div>
+          <div class="stack-shadow"></div>
+        </div>
+        <div class="front"></div>
+        <div class="flap"></div>
+      </div>
+    </div>
+
+    <section class="paper-view" id="paperView" aria-label="手紙本文">
+      <div class="pages" id="pagesFront"></div>
+    </section>
+
+    <div class="hint hidden" id="hint"></div>
+  </main>
+
+  <script>
+    const LetterCodec = (() => {
+      const VERSION = "v1";
+
+      function toBase64Url(bytes) {
+        let binary = "";
+        bytes.forEach((b) => { binary += String.fromCharCode(b); });
+        return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      function fromBase64Url(base64url) {
+        const padded = base64url.replace(/-/g, "+").replace(/_/g, "/")
+          + "=".repeat((4 - (base64url.length % 4)) % 4);
+        const binary = atob(padded);
+        return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      }
+
+      function normalizePayload(data) {
+        if (!data || typeof data !== "object") {
+          throw new Error("invalid payload");
+        }
+        const to = typeof data.to === "string" ? data.to.trim() : "";
+        let pages = [];
+
+        if (Array.isArray(data.pages) && data.pages.length > 0) {
+          pages = data.pages.map((p) => String(p)).filter((p) => p.length > 0);
+        } else if (typeof data.body === "string" && data.body.trim()) {
+          pages = data.body.split(/\n---\n/).map((p) => p.trim()).filter(Boolean);
+        }
+
+        if (pages.length === 0) {
+          throw new Error("empty letter");
+        }
+
+        return { to, pages, from: typeof data.from === "string" ? data.from.trim() : "" };
+      }
+
+      function encode(data) {
+        const payload = normalizePayload(data);
+        const json = JSON.stringify(payload);
+        const bytes = new TextEncoder().encode(json);
+        return VERSION + "." + toBase64Url(bytes);
+      }
+
+      function decode(hash) {
+        const raw = (hash || "").replace(/^#/, "").trim();
+        if (!raw) return null;
+
+        const dot = raw.indexOf(".");
+        if (dot === -1) throw new Error("unsupported format");
+
+        const version = raw.slice(0, dot);
+        if (version !== VERSION) throw new Error("unsupported version: " + version);
+
+        const bytes = fromBase64Url(raw.slice(dot + 1));
+        const json = new TextDecoder().decode(bytes);
+        return normalizePayload(JSON.parse(json));
+      }
+
+      return { encode, decode, VERSION };
+    })();
+
+    const pagesCompactEl = document.getElementById("pagesCompact");
+    const pagesFrontEl = document.getElementById("pagesFront");
+    const envelopeWrap = document.getElementById("envelopeWrap");
+    const paperView = document.getElementById("paperView");
+    const statusMessage = document.getElementById("statusMessage");
+    const hintEl = document.getElementById("hint");
+
+    let letterPages = [];
+    let recipientName = "";
+    let currentPageIndex = 0;
+    let opened = false;
+
+    function escapeHtml(text) {
+      return text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    }
+
+    function showMessage(text, isError) {
+      statusMessage.textContent = text;
+      statusMessage.classList.toggle("error", !!isError);
+      statusMessage.classList.remove("hidden");
+    }
+
+    function createPageElement(html, index, compact) {
+      const page = document.createElement("article");
+      page.className = "page";
+      page.innerHTML = html;
+      page.style.zIndex = String(1000 - index);
+      if (compact) {
+        page.style.transform = "translate(-50%, 0) scale(0.9)";
+        page.style.opacity = "0";
+      } else {
+        const shift = index * 5;
+        const angle = Math.max(-2, -index * 0.6);
+        page.style.transform = `translate(calc(-50% + ${shift}px), ${shift}px) rotate(${angle}deg)`;
+      }
+      return page;
+    }
+
+    function renderPages() {
+      pagesCompactEl.innerHTML = "";
+      pagesFrontEl.innerHTML = "";
+      currentPageIndex = 0;
+
+      letterPages.forEach((text, index) => {
+        const pageNum = index + 1;
+        const total = letterPages.length;
+        const html = `<span class="page-meta">${pageNum} / ${total}</span>${escapeHtml(text)}`;
+        pagesCompactEl.appendChild(createPageElement(html, index, true));
+        pagesFrontEl.appendChild(createPageElement(html, index, false));
+      });
+    }
+
+    function updateHint() {
+      const toLabel = recipientName ? `${recipientName}さん` : "あなた";
+      hintEl.textContent = `宛先: ${toLabel} / タップで次へ / 長押しまたは右クリックで前へ`;
+      hintEl.classList.remove("hidden");
+    }
+
+    function resetTurnedPages() {
+      pagesFrontEl.querySelectorAll(".page").forEach((page) => page.classList.remove("turned"));
+      currentPageIndex = 0;
+      opened = false;
+    }
+
+    function closeEnvelope() {
+      envelopeWrap.classList.remove("open");
+      paperView.classList.remove("open");
+      resetTurnedPages();
+      envelopeWrap.classList.remove("hidden");
+      hintEl.classList.remove("hidden");
+    }
+
+    function openEnvelope() {
+      if (opened) return;
+      opened = true;
+      envelopeWrap.classList.add("open");
+      window.setTimeout(() => {
+        paperView.classList.add("open");
+      }, 520);
+    }
+
+    function turnNextPage() {
+      const pages = pagesFrontEl.querySelectorAll(".page");
+      if (currentPageIndex >= pages.length) return;
+      pages[currentPageIndex].classList.add("turned");
+      currentPageIndex += 1;
+      if (currentPageIndex === pages.length) window.setTimeout(closeEnvelope, 760);
+    }
+
+    function turnPrevPage() {
+      const pages = pagesFrontEl.querySelectorAll(".page");
+      if (currentPageIndex <= 0) return;
+      currentPageIndex -= 1;
+      pages[currentPageIndex].classList.remove("turned");
+    }
+
+    envelopeWrap.addEventListener("click", openEnvelope);
+    envelopeWrap.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openEnvelope();
+      }
+    });
+
+    paperView.addEventListener("click", (e) => {
+      if (e.target.closest(".page")) turnNextPage();
+    });
+    paperView.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (e.target.closest(".page")) turnPrevPage();
+    });
+
+    let touchStartX = 0;
+    paperView.addEventListener("touchstart", (e) => {
+      touchStartX = e.changedTouches[0].clientX;
+    }, { passive: true });
+    paperView.addEventListener("touchend", (e) => {
+      if (!e.target.closest(".page")) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      if (Math.abs(dx) < 40) turnNextPage();
+      else if (dx < 0) turnNextPage();
+      else turnPrevPage();
+    }, { passive: true });
+
+    function boot() {
+      try {
+        const data = LetterCodec.decode(location.hash);
+        if (!data) {
+          showMessage("手紙データがありません。\n共有されたURLを開いてください。", false);
+          return;
+        }
+
+        letterPages = data.pages;
+        recipientName = data.to;
+        renderPages();
+        updateHint();
+        envelopeWrap.classList.remove("hidden");
+        statusMessage.classList.add("hidden");
+
+        window.setTimeout(openEnvelope, 700);
+      } catch (err) {
+        showMessage("手紙を読み込めませんでした。\nURLが正しいか確認してください。", true);
+        console.error(err);
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>
