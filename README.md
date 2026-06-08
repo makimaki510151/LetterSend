@@ -1,32 +1,35 @@
 # LetterSend
 
-手紙の本文をサーバーに保存せず、URL の `#` 以降に埋め込んで共有する仕組みです。  
-受け取った人が URL を開くと、封筒から手紙が出るアニメーションで読めます。
+手紙の本文をサーバーに保存せず、URL の `#` 以降に埋め込んで共有する仕組みです。
 
-## 仕組み
+## URL 構成
+
+| 用途 | URL 例 |
+|------|--------|
+| **手紙を書く**（執筆） | `https://makimaki510151.github.io/LetterSend/` |
+| **共有・閲覧**（受け取り手） | `https://makimaki510151.github.io/LetterSend/view/#v2.xxxxx` |
+
+執筆ページと共有 URL は **階層を分けています**。共有 URL だけを相手に送り、執筆ページの URL は送り手が使います。
 
 ```
-[送り手アプリ]  手紙を JSON → Base64URL に変換
-       ↓
-https://your-site.github.io/LetterSend/#v1.xxxxx
-       ↓
-[閲覧サイト index.html]  # 以降を読み取り、その場で復号・アニメーション再生
+[執筆]  /LetterSend/
+            ↓ 共有 URL を生成
+[閲覧]  /LetterSend/view/#v2.xxxxx
+            ↓ 相手が開く
+       封筒アニメーションで手紙を読む
 ```
 
-- **閲覧サイト**（`index.html`）だけを GitHub Pages 等に置きます。手紙の文章はホスティング先に保存しません。
-- **手紙データ**は URL フラグメント（`#` 以降）に載せます。サーバーへ本文は送られません。
-- **共有**は生成 URL を LINE / SNS 等で送るだけです。
+## GitHub Pages の有効化
 
-## デプロイ（GitHub Pages）
+このリポジトリには GitHub Actions によるデプロイ設定（`.github/workflows/pages.yml`）が含まれています。
 
-1. このリポジトリを GitHub に push
-2. **Settings → Pages → Build and deployment**
-   - Source: **Deploy from a branch**
-   - Branch: `main` / **`/ (root)`**
-3. 数分後、`https://<ユーザー名>.github.io/LetterSend/` で公開されます
+1. 変更を `main` ブランチに push
+2. GitHub リポジトリ → **Settings → Pages**
+3. **Build and deployment → Source** を **GitHub Actions** に変更
+4. **Actions** タブで `Deploy GitHub Pages` ワークフローが成功するまで待つ（数分）
+5. 公開 URL: `https://makimaki510151.github.io/LetterSend/`
 
-本番で必要なのは **`index.html` 1ファイル**（CSS/JS はすべて同梱）です。  
-`compose.html` と `js/letter-codec.js` は開発・モバイルアプリ実装用です。
+初回は Settings → Pages で GitHub Actions を選ばないとデプロイが走りません。
 
 ## 手紙データ形式
 
@@ -34,68 +37,54 @@ https://your-site.github.io/LetterSend/#v1.xxxxx
 
 ```json
 {
-  "to": "フルー",
-  "from": "太郎",
-  "pages": [
-    "1ページ目の本文",
-    "2ページ目の本文"
-  ]
+  "to": "田中太郎",
+  "from": "山田花子",
+  "pages": ["1ページ目", "2ページ目"]
 }
 ```
 
 `pages` の代わりに `body` 1本でも可。複数ページは `\n---\n` で区切ります。
 
-```json
-{
-  "to": "フルー",
-  "body": "1ページ目\n\n---\n\n追伸"
-}
-```
+### ハッシュ形式
 
-### URL ハッシュ
+| 形式 | 内容 | 用途 |
+|------|------|------|
+| `v1.{Base64URL}` | UTF-8 JSON をそのまま Base64URL | 短文 |
+| `v2.{Base64URL}` | UTF-8 JSON を **deflate-raw** 圧縮して Base64URL | 長文（自動選択） |
 
-```
-#v1.{Base64URL(JSON)}
-```
-
-- バージョン接頭辞: `v1.`
-- エンコード: UTF-8 → Base64 → URL 安全化（`+`→`-`, `/`→`_`, 末尾 `=` 削除）
-- 例:  
-  `https://example.github.io/LetterSend/#v1.eyJ0byI6IuS4gOS4iSIsInBhZ2VzIjpbIuOCteODoeODvOODq-ODvOOCkuS4gOS4iSJdfQ`
+- 執筆ページは **180 文字以上**の JSON で自動的に v2 を選びます（圧縮後が長くなる場合は v1 にフォールバック）
+- 閲覧ページ（`/view/`）は v1 / v2 両方に対応
 
 ### モバイルアプリでの URL 生成
 
-`js/letter-codec.js` と同じ処理をアプリ側に実装してください。
+`js/letter-codec.js` と同じロジックを移植してください。
 
 ```javascript
-import LetterCodec from "./letter-codec"; // またはロジックを移植
-
-const shareUrl = LetterCodec.buildShareUrl(
-  "https://your-name.github.io/LetterSend/",
-  {
-    to: "フルー",
-    pages: ["本文1", "追伸"],
-  }
+const shareUrl = await LetterCodec.buildShareUrl(
+  { to: "田中太郎", body: "本文\n\n---\n\n追伸" },
+  { viewBaseUrl: "https://makimaki510151.github.io/LetterSend/view/" }
 );
-// → クリップボードにコピーして共有
+// → https://.../LetterSend/view/#v2.xxxxx
 ```
 
-```javascript
-// ハッシュだけ欲しい場合
-const hash = LetterCodec.encode({ to: "フルー", body: "本文\n\n---\n\n追伸" });
-// → "v1.eyJ..."
-const url = "https://your-name.github.io/LetterSend/#" + hash;
-```
+v2 圧縮（モバイル側の参考実装）:
+
+1. `JSON.stringify(payload)` を UTF-8 バイト列に
+2. **deflate-raw**（zlib ラッパなし）で圧縮
+3. Base64 → URL 安全化（`+`→`-`, `/`→`_`, 末尾 `=` 削除）
+4. 先頭に `v2.` を付与
 
 ## ローカルで試す
 
-```bash
-# 例: Python
+```powershell
+cd C:\Users\nec\mkmk\00_GitHub\LetterSend
 python -m http.server 8080
 ```
 
-1. `http://localhost:8080/compose.html` で手紙を書いて URL 生成
-2. 生成 URL を開くと `index.html` でアニメーション再生
+| ページ | URL |
+|--------|-----|
+| 執筆 | http://localhost:8080/ |
+| 閲覧 | http://localhost:8080/view/#v1.xxxxx |
 
 ## 閲覧操作
 
@@ -106,8 +95,21 @@ python -m http.server 8080
 | 右クリック / 右スワイプ | 前のページ |
 | 最後のページ後 | 封筒に戻る |
 
+## ファイル構成
+
+```
+LetterSend/
+├── index.html              … 手紙を書く（ルート）
+├── view/
+│   └── index.html          … 共有 URL の閲覧専用
+├── js/
+│   └── letter-codec.js     … エンコード / デコード
+└── .github/workflows/
+    └── pages.yml           … GitHub Pages デプロイ
+```
+
 ## 注意
 
-- URL 長には上限があります（目安: ハッシュ全体で 2,000 文字以内）。長文はページを分けすぎない・将来圧縮形式を検討してください。
-- `#` 以降はブラウザの履歴に残りやすく、**暗号化ではありません**。Base64 は誰でもデコードできます。機密情報の送信には向きません。
-- LINE 等で URL が途中で切れないか、実機で必ず確認してください。
+- `#` 以降は **暗号化ではありません**（Base64 は誰でもデコード可能）。機密情報の送信には向きません。
+- URL 長には上限があります。長文は v2 圧縮を使い、それでも長い場合は本文を短くしてください。
+- 旧 URL（ルート `/#v1.xxx`）で開いた場合、自動的に `/view/#v1.xxx` へリダイレクトされます。
